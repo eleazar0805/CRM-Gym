@@ -45,12 +45,42 @@ create policy own_profile on public.profiles for select to authenticated using (
 create policy company_read on public.companies for select to authenticated using (private.can_see_company(id));
 create policy task_read on public.tasks for select to authenticated using (private.current_role()='Technician' and assignee_id=auth.uid() and private.can_see_company(company_id));
 create policy quote_sales on public.quotes for select to authenticated using (private.current_role()='Sales' and private.can_see_company(company_id));
+create policy quote_sales_insert on public.quotes for insert to authenticated with check (private.current_role()='Sales' and private.can_see_company(company_id) and created_by=auth.uid());
+create policy quote_sales_update on public.quotes for update to authenticated using (private.current_role()='Sales' and private.can_see_company(company_id)) with check (private.current_role()='Sales' and private.can_see_company(company_id));
+create policy task_technician_update on public.tasks for update to authenticated using (private.current_role()='Technician' and assignee_id=auth.uid() and private.can_see_company(company_id)) with check (private.current_role()='Technician' and assignee_id=auth.uid() and private.can_see_company(company_id));
+create function private.guard_quote() returns trigger language plpgsql set search_path='' as $$begin
+  if private.current_role()='Sales' then
+    if TG_OP='INSERT' then new.created_by=auth.uid();
+    elsif new.company_id is distinct from old.company_id or new.created_by is distinct from old.created_by or new.id is distinct from old.id then raise exception 'permission denied: quote identity and ownership immutable'; end if;
+  end if; return new; end$$;
+create trigger guard_quote before insert or update on public.quotes for each row execute function private.guard_quote();
+create function private.guard_task() returns trigger language plpgsql set search_path='' as $$begin
+  if private.current_role()='Technician' and (to_jsonb(new)-'status'-'updated_at') is distinct from (to_jsonb(old)-'status'-'updated_at') then raise exception 'permission denied: only task status can be edited'; end if;
+  return new; end$$;
+create trigger guard_task before update on public.tasks for each row execute function private.guard_task();
+revoke all on function private.guard_quote(),private.guard_task() from public;
 `);
 await role(T); assert.deepEqual((await query('select id from companies')).map(r=>r.id),[C1]); assert.deepEqual((await query('select id from tasks')).map(r=>r.id),[K1]); for (const table of ['quotes','materials','billing_reviews','company_technicians']) assert.equal((await query('select * from '+table)).length,0);
 assert.equal((await query("update profiles set role='Admin' returning id")).length,0);
 await denied(`insert into company_technicians values ('${C2}','${T}')`);
-console.log('prototype: technician assigned company/task only, no quotes/material prices/billing or self-promotion');
-await role(S); assert.deepEqual((await query('select id from companies')).map(r=>r.id),[C1]); assert.deepEqual((await query('select amount from quotes')).map(r=>Number(r.amount)),[123]); assert.equal((await query('select * from billing_reviews')).length,0); console.log('prototype: sales only own company/quote');
+assert.equal((await query("update tasks set status='Completada' returning id")).length,1);
+await denied(`update tasks set assignee_id='${U}' where id='${K1}'`);
+await denied(`update tasks set title='tampering' where id='${K1}'`);
+assert.equal((await query(`update tasks set status='Completada' where id='${K2}' returning id`)).length,0);
+assert.equal((await query("delete from tasks returning id")).length,0);
+console.log('prototype: technician assigned company/task only; status write; no reassignment, deletion, quote/material prices/billing or self-promotion');
+await role(S); assert.deepEqual((await query('select id from companies')).map(r=>r.id),[C1]); assert.deepEqual((await query('select amount from quotes')).map(r=>Number(r.amount)),[123]); assert.equal((await query('select * from billing_reviews')).length,0);
+await query("update quotes set amount=124 where quote_number='SYN-1' returning amount");
+assert.equal((await query("update quotes set amount=1000 where quote_number='SYN-2' returning id")).length,0);
+await denied(`update quotes set company_id='${C2}' where quote_number='SYN-1'`);
+await denied(`update quotes set created_by='${A}' where quote_number='SYN-1'`);
+await denied(`insert into quotes(quote_number,company_id,company_name,amount) values('SYN-DENY','${C2}','unassigned',999)`);
+await query(`insert into quotes(quote_number,company_id,company_name,amount,created_by) values('SYN-NEW','${C1}','assigned',100,'${A}')`);
+assert.equal((await query("select created_by from quotes where quote_number='SYN-NEW'"))[0].created_by,S);
+assert.equal((await query("delete from quotes returning id")).length,0);
+console.log('prototype: sales own company/quote read and write, spoofed owner/author or foreign quote denied, no delete');
 await role(U); for(const table of ['companies','tasks','quotes','materials','billing_reviews']) assert.equal((await query('select * from '+table)).length,0); console.log('prototype: unassigned legacy user has no CRM rows');
-await role(A); assert.equal((await query('select * from companies')).length,2); assert.equal((await query('select * from tasks')).length,2); assert.equal((await query('select * from quotes')).length,2);assert.equal((await query('select * from billing_reviews')).length,1);console.log('prototype: administrator sees all test data');
+await role(A); assert.equal((await query('select * from companies')).length,2); assert.equal((await query('select * from tasks')).length,2); assert.equal((await query('select * from quotes')).length,3);assert.equal((await query('select * from billing_reviews')).length,1);console.log('prototype: administrator sees all test data');
+await query(`delete from company_technicians where technician_id='${T}'`);
+await role(T); assert.equal((await query('select * from companies')).length,0);assert.equal((await query('select * from tasks')).length,0);assert.equal((await query("update tasks set status='Pendiente' returning id")).length,0);console.log('prototype: revoked assignment blocks reads and writes for same authenticated identity');
 await db.close();
