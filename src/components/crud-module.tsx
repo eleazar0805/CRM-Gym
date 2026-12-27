@@ -7,6 +7,7 @@ import type { DbRow, ModuleConfig } from "@/lib/types";
 import { formatValue } from "@/lib/utils";
 import { StatusBadge } from "@/components/status-badge";
 import { createClient } from "@/lib/supabase/client";
+import { mutationError } from "@/lib/mutation-result";
 
 type FormState = Record<string, string>;
 
@@ -75,11 +76,12 @@ export function CrudModule({ config }: { config: ModuleConfig }) {
     );
 
     const result = editing?.id
-      ? await supabase.from(config.table).update(payload).eq("id", editing.id)
-      : await supabase.from(config.table).insert(payload);
+      ? await supabase.from(config.table).update(payload).eq("id", editing.id).select("id").maybeSingle()
+      : await supabase.from(config.table).insert(payload).select("id").maybeSingle();
 
-    if (result.error) {
-      setError(result.error.message);
+    const saveError = mutationError(result);
+    if (saveError) {
+      setError(saveError);
     } else {
       setOpen(false);
       await loadRows();
@@ -93,8 +95,9 @@ export function CrudModule({ config }: { config: ModuleConfig }) {
     if (!window.confirm(`¿Seguro que quieres eliminar ${label}? Esta acción no se puede deshacer.`)) return;
 
     setError(null);
-    const { error: deleteError } = await supabase.from(config.table).delete().eq("id", row.id);
-    if (deleteError) setError(deleteError.message);
+    const result = await supabase.from(config.table).delete().eq("id", row.id).select("id").maybeSingle();
+    const deleteError = mutationError(result);
+    if (deleteError) setError(deleteError);
     else await loadRows();
   }
 
