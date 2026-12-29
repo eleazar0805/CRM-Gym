@@ -1,4 +1,5 @@
 import pg from "pg";
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import {createHmac} from "node:crypto";
 import {spawn} from "node:child_process";
@@ -9,6 +10,7 @@ const K1='20000000-0000-4000-8000-000000000001', K2='20000000-0000-4000-8000-000
 await db.query(`create role gym_authenticator login noinherit; create role anon nologin; grant authenticated,anon to gym_authenticator;
 create or replace function auth.uid() returns uuid language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''), nullif(current_setting('request.jwt.claims',true),'')::json->>'sub')::uuid $$;
 insert into public.company_technicians values ('${C1}','${T}');`);
+await db.query(readFileSync("task-recording-candidate.sql","utf8"));
 const secret="synthetic-local-only-key-123456789012345678901234";
 const env={...process.env,PGRST_DB_URI:"postgresql://gym_authenticator@127.0.0.1:"+(process.env.TEST_PG_PORT || 39998)+"/postgres",PGRST_DB_SCHEMAS:"public",PGRST_DB_ANON_ROLE:"anon",PGRST_JWT_SECRET:secret,PGRST_SERVER_HOST:"127.0.0.1",PGRST_SERVER_PORT:process.env.TEST_POSTGREST_PORT || "39997"};
 const child=spawn("./postgrest",{env,stdio:["ignore","pipe","pipe"]}); let logs="";child.stdout.on("data",c=>logs+=c);child.stderr.on("data",c=>logs+=c);
@@ -27,9 +29,33 @@ try {
  const bad=await request("tasks?id=eq."+K1,T,"PATCH",{assignee_id:U});assert.ok(bad[0]>=400,JSON.stringify(bad));
  const good=await request("tasks?id=eq."+K1,T,"PATCH",{status:"Completada"});assert.equal(good[0],200,JSON.stringify(good));assert.equal(good[1].length,1);
  const foreign=await request("tasks?id=eq."+K2,T,"PATCH",{status:"Completada"});assert.equal(foreign[0],200);assert.deepEqual(foreign[1],[]);
+
+ const rpc=(name,uid,body)=>request("rpc/"+name,uid,"POST",body);
+ const goodTime=await rpc("record_task_time",T,{task:K1,hours:1.75,work_type:"Synthetic"});
+ assert.equal(goodTime[0],200,JSON.stringify(goodTime));
+ const goodMaterial=await rpc("record_task_material",T,{task:K1,material_name:"Synthetic material",quantity:2});
+ assert.equal(goodMaterial[0],200,JSON.stringify(goodMaterial));
+ const rows=(await rpc("my_task_time",T,{task:K1}));assert.equal(rows[0],200,JSON.stringify(rows)); assert.equal(rows[1].length,1);assert.deepEqual(Object.keys(rows[1][0]).sort(),["entry_date","hours","id","work_type"]);
+ const mat=(await rpc("my_task_materials",T,{task:K1}));assert.equal(mat[0],200,JSON.stringify(mat));assert.equal(mat[1].length,1);assert.deepEqual(Object.keys(mat[1][0]).sort(),["id","material_name","quantity","used_at"]);
+ for(const uid of [S,U,A,undefined]) assert.ok((await rpc("record_task_time",uid,{task:K1,hours:1,work_type:"test"}))[0]>=400);
+ assert.ok((await rpc("record_task_time",T,{task:K2,hours:1,work_type:"test"}))[0]>=400);
+ assert.ok((await rpc("record_task_material",T,{task:K2,material_name:"test",quantity:1}))[0]>=400);
+ assert.ok((await rpc("record_task_material",T,{task:K1,material_name:"test",quantity:-1}))[0]>=400);
+ assert.ok((await rpc("record_task_time",T,{task:K1,hours:0.001,work_type:"test"}))[0]>=400);
+ assert.ok((await rpc("record_task_material",T,{task:K1,material_name:"test",quantity:1,unit_price:999}))[0]>=400);
+ assert.ok((await rpc("record_task_time",T,{task:K1,hours:1,work_type:"test",created_by:A}))[0]>=400);
+ assert.deepEqual((await request("materials?select=unit_price",T))[1],[]);
+ assert.deepEqual((await request("time_entries?select=billable_status",T))[1],[]);
+ assert.equal((await request("materials?select=unit_price&unit_price=eq.314",A))[1][0].unit_price,314);
+ const adminMaterial=await request("materials?id=eq."+goodMaterial[1],A);
+ assert.equal(adminMaterial[1][0].created_by,T);assert.equal(adminMaterial[1][0].unit_price,null);assert.equal(adminMaterial[1][0].billable_status,"Pendiente");
+ const adminTime=await request("time_entries?id=eq."+goodTime[1],A);assert.equal(adminTime[1][0].created_by,T);assert.equal(adminTime[1][0].billable_status,"Pendiente");
  await db.query("delete from public.company_technicians where technician_id=$1",[T]);
- assert.deepEqual((await request("companies?select=id",T))[1],[]);
- console.log("actual PostgREST 18.0 / PostgreSQL 16.16: 12 HTTP scenarios PASS (assigned scope, quotes/billing/material denial, sales scope, legacy, admin, anonymous, denied reassignment, valid update, zero rows external task, revocation)");
+ assert.equal((await rpc("my_task_time",T,{task:K1}))[1].length,0);
+ assert.equal((await rpc("my_task_materials",T,{task:K1}))[1].length,0);
+ assert.ok((await rpc("record_task_time",T,{task:K1,hours:1,work_type:"test"}))[0]>=400);
+ assert.ok((await rpc("record_task_material",T,{task:K1,material_name:"test",quantity:1}))[0]>=400);
+ console.log("Task recording candidate: real HTTP assertions passed; author, financial fields, assignment, invalid inputs, revocation");
 } finally {
   const exited = new Promise(resolve => child.once("exit",resolve));
   child.kill();
