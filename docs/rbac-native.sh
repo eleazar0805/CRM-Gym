@@ -33,6 +33,7 @@ mkdir docs supabase
 cp "$repo_root/supabase/schema.sql" supabase/
 cp "$repo_root/docs/rbac-native-adapter.mjs" native-adapter.mjs
 cp "$repo_root/docs/rbac-postgrest-smoke.mjs" postgrest-smoke.mjs
+cp "$repo_root/docs/task-recording-candidate.sql" task-recording-candidate.sql
 # Reuse exact original SQL and assertions, with only the DB adapter import changed.
 sed "s|'@electric-sql/pglite'|'../native-adapter.mjs'|" "$repo_root/docs/rbac-prototype.mjs" > docs/rbac-prototype.mjs
 node -e 'const {Client}=require("pg"); const c=new Client({host:"127.0.0.1",port:Number(process.env.TEST_PG_PORT),user:"fixture_admin",database:"postgres"}); c.connect().then(()=>c.query("select version()")).then(r=>console.log(r.rows)).then(()=>c.end())'
