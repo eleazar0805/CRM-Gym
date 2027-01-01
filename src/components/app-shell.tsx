@@ -79,10 +79,10 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
 
         <div className="mt-8 border-t border-white/10 pt-5">
           <div className="flex items-center gap-3">
-            <div className="grid size-11 place-items-center rounded-full bg-white/10 text-sm font-black">AI</div>
+            <div className="grid size-11 place-items-center rounded-full bg-white/10 text-sm font-black">U</div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-black">{userEmail ?? "Admin IronPulse"}</div>
-              <div className="text-xs font-semibold text-white/45">Admin</div>
+              <div className="truncate text-sm font-black">{userEmail ?? "Usuario de IronPulse"}</div>
+              <div className="text-xs font-semibold text-white/45">Sesión iniciada</div>
             </div>
             <button onClick={signOut} className="grid size-9 place-items-center rounded-lg text-white/50 transition hover:bg-white/10 hover:text-white" aria-label="Salir">
               <LogOut size={18} />
