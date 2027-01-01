@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { pipelineStages } from "@/lib/catalog";
 import { createClient } from "@/lib/supabase/client";
+import { mutationError } from "@/lib/mutation-result";
 import type { DbRow } from "@/lib/types";
 import { formatValue } from "@/lib/utils";
 import { StatusBadge } from "@/components/status-badge";
@@ -34,10 +35,12 @@ export function PipelineBoard() {
 
     const previous = rows;
     setRows((current) => current.map((row) => (String(row.id) === id ? { ...row, stage } : row)));
-    const { error: updateError } = await supabase.from("opportunities").update({ stage }).eq("id", id);
+    setError(null);
+    const result = await supabase.from("opportunities").update({ stage }).eq("id", id).select("id").maybeSingle();
+    const updateError = mutationError(result);
     if (updateError) {
       setRows(previous);
-      setError(updateError.message);
+      setError(updateError);
     }
   }
 
